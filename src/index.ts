@@ -579,7 +579,12 @@ export function apply(ctx: Context, config: Config): void {
         fiveRings: JSON.parse(JSON.stringify(agg.rings)),
         brokenRings: JSON.parse(JSON.stringify(agg.broken)),
         suggestions: agg.suggestions,
-        evolveIdleDays: evolveIdle ?? undefined,
+        // ⚠ 不能写 `evolveIdleDays: evolveIdle ?? undefined`：ledger 不可读时 evolveIdle 是 null，
+        //   `null ?? undefined` = undefined，而 schema 声明它是 number ⇒ 整个返回值被判
+        //   "must be a lossless JSON object"，且报错指向对象本身、看不出是哪个字段。
+        //   非 required 的字段**省略键**才是对的（同本文件 :640 给 cycleId 写的同一条判据）。
+        //   2026-12-05 修：ledger 自 09-20 评测轮暂停后从未初始化 ⇒ 这个分支恒走到，工具一直坏。
+        ...(evolveIdle === null ? {} : { evolveIdleDays: evolveIdle }),
         progress: JSON.parse(JSON.stringify(progress)),
         progressLine: renderProgressLine(progress),
       }
@@ -654,11 +659,14 @@ export function apply(ctx: Context, config: Config): void {
         fiveRings: JSON.parse(JSON.stringify(agg.rings)),
         brokenRings: JSON.parse(JSON.stringify(agg.broken)),
         suggestions: agg.suggestions,
-        evolveIdleDays: evolveIdle ?? undefined,
+        // 同上一条：省略键，别塞 undefined（虽然这里过了一次 JSON 往返会把它丢掉，
+        // 但「靠下游兜住」等于把判据放在看不见的地方）。
+        ...(evolveIdle === null ? {} : { evolveIdleDays: evolveIdle }),
       }
       return {
         ok: true,
-        cycleId: loggedEv?.id ?? undefined,
+        // 同 :640 的判据：非 required 的字段省略键，别塞 undefined。
+        ...(loggedEv === null ? {} : { cycleId: loggedEv.id }),
         at: now,
         status: JSON.parse(JSON.stringify(statusPayload)),
         recommendedActions: agg.suggestions,
