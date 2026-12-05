@@ -38,6 +38,15 @@ test('renderOrganLine：ok=false → 统一「⚠不可读」', () => {
   assert.equal(renderOrganLine('checkpoints', { ok: false }), 'checkpoints: ⚠不可读')
 })
 
+// ★ 三态分诊（2026-12-05 · lh-8bf22a20）：缺 ≠ 坏。
+//   `missing:true` 是**显式断言**才降级成「未初始化」；`{ok:false}` 不带它仍走「⚠不可读」——
+//   未知就该核，不许猜成「只是没初始化」。
+test('★ renderOrganLine：missing 显式断言 → 「—未初始化」；不带 missing 仍「⚠不可读」', () => {
+  assert.equal(renderOrganLine('evolve', { ok: false, missing: true, error: 'evolve ledger 尚未创建' }), 'evolve: —未初始化')
+  assert.equal(renderOrganLine('selftest', { ok: false, malformed: true, error: 'x' }), 'selftest: ⚠不可读')
+  assert.equal(renderOrganLine('selftest', { ok: false }), 'selftest: ⚠不可读')
+})
+
 test('renderOrganLine：未知器官键 → JSON 兜底（不吞掉信息）', () => {
   assert.equal(renderOrganLine('foo', { ok: true, a: 1 }), 'foo: {"ok":true,"a":1}')
 })

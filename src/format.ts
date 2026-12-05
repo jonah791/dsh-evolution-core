@@ -19,7 +19,13 @@ export const TYPE_LABEL: Record<string, string> = {
  * （`aggregateSnapshot` 的 `organ === undefined ? ... : renderOrganLine(...)` 只是纵深防御）。
  */
 export function renderOrganLine(key: string, o: OrganSnapshot | null | undefined): string {
-  if (o === null || o === undefined || o.ok !== true) return `${key}: ⚠不可读`
+  if (o === null || o === undefined) return `${key}: ⚠不可读`
+  if (o.ok !== true) {
+    // 三态（2026-12-05 · lh-8bf22a20）：缺 ≠ 坏。混印成「不可读」会让一个从没初始化过的器官
+    // 每圈看起来像故障；「未初始化」是如实状态，不该带警告符。缺省仍按不可读（未知就该核）。
+    if (o.missing === true) return `${key}: —未初始化`
+    return `${key}: ⚠不可读`
+  }
   switch (key) {
     case 'selftest':
       return `selftest: 共${o.total} 活跃${o.active} finding${o.finding} ✓${o.confirmed} ✗${o.refuted}`

@@ -330,6 +330,51 @@ test('buildSuggestions：不可读器官置顶且按 selftest/evolve/checkpoints
   assert.equal(out[0], '⚠ 器官数据源不可读：selftest/evolve/checkpoints——检查文件路径与格式（只读读取器容错返回，需人工核对）')
 })
 
+// ★ 三态分诊（2026-12-05 · lh-8bf22a20）：`ok:false` 曾把「数据源还没创建」和「文件坏了」
+//   印成同一句，于是感知圈每圈催我核一个没坏的东西（实测亮了 40+ 圈）。
+//   判据三条：① missing 显式断言 → 报「尚未初始化」且**不**报「不可读」
+//             ② 两者并存 → 都报，且「不可读」仍置顶（优先级不变）
+//             ③ `{ok:false}` 不带 missing → 仍按「不可读」（未知不许猜成未初始化）
+test('★ buildSuggestions：missing 显式断言 → 报「尚未初始化」而非「不可读」（lh-8bf22a20）', () => {
+  const out = buildSuggestions({
+    selftest: selftest(),
+    evolve: { ok: false, missing: true, error: 'evolve ledger 尚未创建' },
+    checkpoints: { ok: true, latestAgeDays: 0 },
+    lastConfirmedDays: 1,
+  })
+  assert.ok(out.some((s) => s.includes('器官尚未初始化：evolve')), '应报尚未初始化')
+  assert.ok(!out.some((s) => s.includes('器官数据源不可读')), '不应再报不可读——那会让没坏的东西看起来像坏了')
+})
+
+test('★ buildSuggestions：missing 与真不可读并存 → 两句都出，「不可读」仍置顶', () => {
+  const out = buildSuggestions({
+    selftest: { ok: false },                                        // 未知 / 真故障
+    evolve: { ok: false, missing: true },                           // 如实缺席
+    checkpoints: { ok: false, malformed: true, error: '解析失败' },  // 真故障
+    lastConfirmedDays: 1,
+  })
+  assert.equal(out[0], '⚠ 器官数据源不可读：selftest/checkpoints——检查文件路径与格式（只读读取器容错返回，需人工核对）')
+  assert.equal(out[1], '· 器官尚未初始化：evolve——如实状态，不是故障（数据源还没被创建过，不催）')
+})
+
+test('★ buildSuggestions：{ok:false} 不带 missing ⇒ 仍按「不可读」（未知不许猜成未初始化）', () => {
+  const out = buildSuggestions({
+    selftest: selftest(),
+    evolve: { ok: false },
+    checkpoints: { ok: true, latestAgeDays: 0 },
+    lastConfirmedDays: 1,
+  })
+  assert.ok(out.some((s) => s.includes('器官数据源不可读：evolve')))
+  assert.ok(!out.some((s) => s.includes('器官尚未初始化')), '没有显式 missing 时不许降级成「未初始化」')
+})
+
+// 补一格边界：**未传**某个器官 ≠ missing。缺省是「不知道」，按不可读处理（未知就该核）。
+// 这条防的是「把没传字段悄悄当成没初始化」——那会让真故障也静音。
+test('★ buildSuggestions：器官未传（undefined）⇒ 按「不可读」处理，不是「未初始化」', () => {
+  const out = buildSuggestions({ selftest: selftest(), evolve: { ok: true, idleDays: 1 }, lastConfirmedDays: 1 })
+  assert.equal(out[0], '⚠ 器官数据源不可读：checkpoints——检查文件路径与格式（只读读取器容错返回，需人工核对）')
+})
+
 test('buildSuggestions：finding 积压 → 裁决建议（优先级仅次于不可读）', () => {
   const out = buildSuggestions({ selftest: selftest({ finding: 3 }), evolve: { ok: true, idleDays: 1 }, checkpoints: { ok: true, latestAgeDays: 0 }, lastConfirmedDays: 1 })
   assert.deepEqual(out, ['【裁决】有 3 条 finding 待裁决：selftest_review（confirm 布线 / refute 淘汰 / refine 细化）'])

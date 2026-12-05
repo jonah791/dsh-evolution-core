@@ -9,9 +9,27 @@
 
 // ---------- 类型 ----------
 
-/** 器官快照（readXxx 的返回值；ok=false = 数据源不可读） */
+/**
+ * 器官快照（readXxx 的返回值）。
+ *
+ * `ok=false` 曾经只有一种含义「不可读」，于是两件事被印成同一句：
+ * **数据源还没被创建过**（如 evolve ledger 从没跑过评测轮）与**文件在但读不出**。
+ * 前者是如实状态，后者是真故障；混报的代价是感知圈每圈催我核一个没坏的东西
+ * （2026-12-05 实测：该信号亮了 40+ 圈 · lh-8bf22a20）。
+ *
+ * 三态判据（⚠ 缺省 = 不知道，**不是** missing——未知就该核，不许猜成「只是没初始化」）：
+ *   · `ok:true`                  = 读到了
+ *   · `missing:true`             = 路径不存在 ⇒ **如实状态**，不是故障
+ *   · `malformed:true` 或无标记  = 文件在但读不出 / 情况未知 ⇒ 真故障或待核
+ */
 export interface OrganSnapshot {
   ok: boolean
+  /** 数据源不存在（显式断言；缺省不是它） */
+  missing?: boolean
+  /** 文件存在但读取或解析失败（真故障） */
+  malformed?: boolean
+  /** 人类可读的原因 */
+  error?: string
   [k: string]: unknown
 }
 
@@ -510,12 +528,26 @@ export function buildSuggestions(input: SuggestionInput): string[] {
   const cp = input.checkpoints
 
   // 器官数据源不可读（最高优先——路径/格式问题要先修）
+  // ⚠ 三态分诊（2026-12-05 · lh-8bf22a20）：`ok:false` 混着两件事——
+  //   · `missing:true` = 器官还没被创建过（如 evolve ledger 从没跑过评测轮）⇒ **如实状态，不是故障**
+  //   · 其余            = 文件在但读不出 / 情况未知 ⇒ 报「不可读，需人工核对」
+  // 合并成一句的代价不是文案难看，是**每圈催我核一个没坏的东西**——该信号实测亮了 40+ 圈，
+  // 而我每圈都要重新判一次「这是真故障还是如实报告」。判据：没有证据 ≠ 证据是空，反过来也成立：
+  // **没有文件 ≠ 文件坏了**。
+  // ⚠ `missing` 必须是**显式断言**：`{ok:false}` 不带 missing 时仍走「不可读」——未知就该核。
   const unreadable: string[] = []
-  if (st?.ok !== true) unreadable.push('selftest')
-  if (ev?.ok !== true) unreadable.push('evolve')
-  if (cp?.ok !== true) unreadable.push('checkpoints')
+  const uninitialized: string[] = []
+  const organs: Array<[string, OrganSnapshot | undefined]> = [['selftest', st], ['evolve', ev], ['checkpoints', cp]]
+  for (const [name, snap] of organs) {
+    if (snap?.ok === true) continue
+    if (snap?.missing === true) uninitialized.push(name)
+    else unreadable.push(name)
+  }
   if (unreadable.length > 0) {
     out.push(`⚠ 器官数据源不可读：${unreadable.join('/')}——检查文件路径与格式（只读读取器容错返回，需人工核对）`)
+  }
+  if (uninitialized.length > 0) {
+    out.push(`· 器官尚未初始化：${uninitialized.join('/')}——如实状态，不是故障（数据源还没被创建过，不催）`)
   }
 
   const finding = st?.ok === true ? num(st?.finding) : 0

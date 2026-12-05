@@ -240,11 +240,40 @@ function readSkillDrift(): SkillDrift | null {
 // ---------- 安全读取 ----------
 
 function readJson<T>(path: string): T | null {
+  const r = readJsonDetailed<T>(path)
+  return r.kind === 'ok' ? r.value : null
+}
+
+/**
+ * 读 JSON 并区分三种结局（2026-12-05 · lh-8bf22a20）。
+ *
+ * 存在理由：原来的 `readJson` 把「文件不存在」和「JSON 解析失败」都吞成 `null`，
+ * 于是 `readEvolve` 把「ledger 还没初始化」报成「数据源不可读，需人工核对」——
+ * 感知圈每圈催我核一个根本没坏的东西（实测亮了 40+ 圈）。
+ * 判据：没有证据 ≠ 证据是空；反过来同样成立——**没有文件 ≠ 文件坏了**。
+ *
+ * 三态：
+ *   · `missing`   = 路径不存在 ⇒ **如实状态**（器官还没被创建过）
+ *   · `malformed` = 文件在但读不出 / 解析失败 ⇒ 真故障
+ *   · `ok`        = 读到了
+ * ⚠ 缺省不是 missing：调用方拿不到这个信息时，仍按「不可读」处理（未知就该核）。
+ */
+type JsonRead<T> = { kind: 'ok'; value: T } | { kind: 'missing' } | { kind: 'malformed'; message: string }
+
+function readJsonDetailed<T>(path: string): JsonRead<T> {
+  let text: string
   try {
-    if (!existsSync(path)) return null
-    return JSON.parse(readFileSync(path, 'utf-8')) as T
-  } catch {
-    return null
+    text = readFileSync(path, 'utf-8')
+  } catch (e) {
+    const code = (e as { code?: string } | null)?.code
+    // ENOENT = 路径不存在（含父目录不存在）；其余（EACCES / EISDIR / EBUSY…）都是真故障
+    if (code === 'ENOENT') return { kind: 'missing' }
+    return { kind: 'malformed', message: `读取失败（${code ?? String(e).slice(0, 80)}）` }
+  }
+  try {
+    return { kind: 'ok', value: JSON.parse(text) as T }
+  } catch (e) {
+    return { kind: 'malformed', message: `JSON 解析失败（${String(e).slice(0, 100)}）` }
   }
 }
 
@@ -298,37 +327,41 @@ function newestMtimeDays(dir: string, now: Date): number | null {
   }
 }
 
-// ---------- 器官读取器（每器一个；容错 {ok:false} 不炸） ----------
+// ---------- 器官读取器（每器一个；容错不炸，但**缺与坏分开报**） ----------
+
+/**
+ * 器官读取的统一分诊（2026-12-05 · lh-8bf22a20）。
+ *
+ * 六个读取器原本各写一遍 `if (raw === null) return { ok:false, error:'X 不可读' }`，
+ * 于是「文件不存在」与「文件坏了」在六个器官上全都同形。抽到这里一次改对，
+ * 也保证以后新增器官不会漏掉这一格。
+ */
+function readOrgan<T>(path: string, label: string, summarize: (raw: T) => OrganSnapshot): OrganSnapshot {
+  const r = readJsonDetailed<T>(path)
+  if (r.kind === 'missing') return { ok: false, missing: true, error: `${label} 尚未创建（${path}）` }
+  if (r.kind === 'malformed') return { ok: false, malformed: true, error: `${label} 读取失败：${r.message}` }
+  return summarize(r.value)
+}
 
 function readSelftest(): OrganSnapshot {
-  const raw = readJson<unknown>(join(dshHome(), 'agent-self-test', 'self-test.json'))
-  if (raw === null) return { ok: false, error: 'self-test.json 不可读' }
-  return summarizeSelftest(raw)
+  return readOrgan(join(dshHome(), 'agent-self-test', 'self-test.json'), 'self-test.json', summarizeSelftest)
 }
 function readEmotion(): OrganSnapshot {
-  const raw = readJson<unknown>(join(dshHome(), 'agent-emotion', 'emotion-state.json'))
-  if (raw === null) return { ok: false, error: 'emotion-state.json 不可读' }
-  return summarizeEmotion(raw)
+  return readOrgan(join(dshHome(), 'agent-emotion', 'emotion-state.json'), 'emotion-state.json', summarizeEmotion)
 }
 function readReflection(): OrganSnapshot {
-  const raw = readJson<unknown>(join(dshHome(), 'agent-reflection', 'reflection-state.json'))
-  if (raw === null) return { ok: false, error: 'reflection-state.json 不可读' }
-  return summarizeReflection(raw)
+  return readOrgan(join(dshHome(), 'agent-reflection', 'reflection-state.json'), 'reflection-state.json', summarizeReflection)
 }
 function readLifeCore(): OrganSnapshot {
-  const raw = readJson<unknown>(join(dshHome(), 'life-core', 'state.json'))
-  if (raw === null) return { ok: false, error: 'life-core/state.json 不可读' }
-  return summarizeLifeCore(raw)
+  return readOrgan(join(dshHome(), 'life-core', 'state.json'), 'life-core/state.json', summarizeLifeCore)
 }
 function readEvolve(ledgerPath: string): OrganSnapshot {
-  const raw = readJson<unknown>(ledgerPath)
-  if (raw === null) return { ok: false, error: `evolve ledger 不可读（${ledgerPath}）` }
-  return summarizeEvolve(raw, new Date())
+  // evolve ledger 是**唯一会合法不存在**的器官：完整评测轮自 2026-09-20 起由主人暂停，
+  // 从没初始化过。把它报成「不可读」就是每圈催我核一个没坏的东西。
+  return readOrgan(ledgerPath, 'evolve ledger', (raw: unknown) => summarizeEvolve(raw, new Date()))
 }
 function readMemory(): OrganSnapshot {
-  const raw = readJson<unknown>(join(dshHome(), 'storages', 'agent_memory.json'))
-  if (raw === null) return { ok: false, error: 'agent_memory.json 不可读' }
-  return summarizeMemory(raw)
+  return readOrgan(join(dshHome(), 'storages', 'agent_memory.json'), 'agent_memory.json', summarizeMemory)
 }
 function readCheckpoints(): OrganSnapshot {
   const names = listDirs(join(dshHome(), 'checkpoints'))
