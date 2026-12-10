@@ -226,9 +226,16 @@ function readSkillDrift(): SkillDrift | null {
     })
     return { drifted: 0 }
   } catch (e) {
-    const err = e as { status?: number; stdout?: string | Buffer }
+    const err = e as { status?: number | null; signal?: string; stdout?: string | Buffer }
     const status = err?.status
-    if (status === undefined) return null // 超时 / spawn 失败 ⇒ 读不到
+    // ⚠ 两种「没有退出码」必须分开（2026-12-11 实测踩过一次）：
+    //   · `undefined` = spawn 失败 / 找不到 PowerShell
+    //   · `null`      = 子进程被**信号**终止（timeout 触发 SIGTERM，或宿主退出时清理子进程）
+    // 旧代码只拦 undefined，于是「被信号杀」掉进下面那行，被报成
+    // 「退出码 null：2=路径缺失 / 3=真源同名冲突」——归因错，照着它排查纯属白费。
+    // 实测：同一调用在独立 node 里 961ms 成功（exit 0 / 无漂移），聚合时的告警却说环境坏了。
+    // 信号终止归「读不到」（返回 null ⇒ 上层沉默、不报平安），不冒充脚本自己的环境故障码。
+    if (status === undefined || status === null) return null
     if (status !== 1) return { drifted: null, errorCode: status } // 2/3 = 环境问题，要报不要吞
     const raw = err?.stdout
     const text = typeof raw === 'string' ? raw : raw?.toString('utf-8') ?? ''
