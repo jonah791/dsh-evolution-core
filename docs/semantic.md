@@ -95,7 +95,9 @@ DSH_HOME = process.env.DSH_HOME || ~/.dsh（本机 E:\alice\.dsh）——只读�
 | 落盘（履历） | `src/history-store.ts:49` `appendHistory(dataDir,…)` → `historyPath()`；调用点 `index.ts:383`(cycle) / `:430`(log) | 每次 cycle / log |
 | 回流（记忆） | `src/index.ts:250` `refluxEvent()` → `ctx.memoryApi.remember()`；调用点 `:384` / `:432` | 每次 cycle / log |
 | 器官只读入口 | `src/index.ts` `readSelftest/readEmotion/readReflection/readLifeCore/readEvolve/readMemory/readCheckpoints`；`readFileActivity`（**代理量**，非判据） | 每次 aggregate |
-| 测试 | `tests/*.test.mjs`（`node --test`，import `../lib/*.js`，**66 个用例**：含 Proxy Drift 尸体样本 + 对照组 + 恢复样本 + 阈值参数化；package.json script `test` = `node --test "tests/*.test.mjs"`） | 手动/回归 |
+| 外部探测 ① 推送积压 | `src/index.ts` `readGitBacklog(config)` → `execFileSync(process.execPath, [scripts/git-ahead-audit.mjs, '--json'])`；读数 `{repos:[{repo,ahead}], total, scanned}`；`null` = 读不到（不报平安） | 每次 aggregate |
+| 外部探测 ② 技能镜像漂移 | `src/index.ts` `readSkillDrift()` → `execFileSync(pwsh 或 powershell, ['-NoProfile','-NonInteractive','-File', repos/alice-self-assets/scripts/sync-skills.ps1, '-Check'])`，超时 20s；四态：`null` = 读不到（脚本缺失 / 无 PowerShell / **被信号终止**）/ `{drifted:0}` / `{drifted:N}` / `{drifted:null, errorCode:2或3}` = 脚本自己 fail-loud | 每次 aggregate |
+| 测试 | `tests/*.test.mjs`（import `../lib/*.js`，**112 个用例**：含 Proxy Drift 尸体样本 + 对照组 + 恢复样本 + 阈值参数化；package.json script `test` = `tsc -p tsconfig.json && node --test "tests/*.test.mjs"`——**先编译再测**，否则测的是陈旧 `lib/`） | 手动/回归 |
 
 ## 5 · 边界与信任
 
@@ -145,6 +147,11 @@ DSH_HOME = process.env.DSH_HOME || ~/.dsh（本机 E:\alice\.dsh）——只读�
   - **并行改造中（含未核实项）**：`src/format.ts`、`src/history-store.ts`、`tests/`、`package.json` 由**另一并行实例**于 09-14 10:24–10:26 引入/改动且未提交（`git status`：`M src/index.ts` / `M package.json` / `?? src/format.ts` / `?? src/history-store.ts` / `?? tests/`）——本文行号以 `src/*.ts` @ 2026-09-14 10:24 为快照，可能随后续改造漂移；旧构建（09-07 `lib/index.js`）与当前源码的**逐行行为差异面未核实**。
 
 ## 9 · 实践修订记录
+
+- **2026-12-11 skill-drift 探测的归因修正：`status === null` 是「被信号终止」，不是脚本的环境故障码**
+  - **现象与根因**：感知圈每轮报「镜像检查跑不通（退出码 null：2=路径缺失 / 3=真源同名冲突）」，而手动跑与独立 node 原样复现都是 exit 0 / ✔ 无漂移（961ms）。Node 的 `execFileSync` 抛错时 `status` 有**三个**值：`undefined`（spawn 失败）/ `null`（**被信号终止**：timeout SIGTERM 或宿主退出清理子进程）/ 数字（脚本自己的退出码）。旧代码只拦 `undefined`，于是信号终止掉进 `status !== 1` 分支，被判成脚本的环境故障，还附上「2=路径缺失」这样自信的解释 ⇒ 照着它排查了 6 次调用。
+  - **修法**：`undefined` 与 `null` 一律归「读不到」（返回 `null` ⇒ 上层沉默、不报平安），不冒充环境故障码。只改异常路径的归因，成功路径行为不变；**无新增单测**（`readSkillDrift` 未导出且直接调 `child_process`，注入成本高于收益）——如实标注，不夸大成「已覆盖」。
+  - **同批**：`test` 脚本补 `tsc` 前置（原先裸 `node --test` ⇒ 测的是陈旧 `lib/`，与 `dsh-life-core` 12-10 同一形态）；§4.3 补两个外部探测的调用点与四态语义；用例数 **66 → 112**（存量过时，顺手修正）。
 
 - **2026-10-18 布线环换真源：代理量（skills mtime）→ 自指闭环（普通 confirmed）+ Proxy Drift 背离检测（任务 `t-090054bb`）**
   - **触发缺口（当晚真实读数：同一时刻两个互相矛盾的数）**：`evolution_cycle` 报 `🟡🟡🟢🟢🟢 五环健康`，而 `rewrite_status` 报「**最后布线 27 天前**（2026-09-20）+ 在采证 0 条」。**根因**：布线环判据是技能目录 mtime —— **任何技能文件写入都让它变绿**（同步镜像 / 改错别字 / 编辑技能全都算），而真正的「裁决→布线」闭环可以停 27 天。⚠ 本文件 **2026-09-14 的 U5 已登记此问题，挂了 34 天无人动** ⇒ 缺的不是「记下来」，是**推进面判据**。
