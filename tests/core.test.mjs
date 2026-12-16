@@ -322,7 +322,7 @@ test('buildSuggestions：全健康 → 五环健康兜底建议（唯一一条�
     checkpoints: { ok: true, latestAgeDays: 1, latest: 'x' },
     lastConfirmedDays: 2,
   })
-  assert.deepEqual(out, ['五环健康：考虑下一轮进化——技能炼化（skill_signals/skill_extract 找候选）、新猜想（selftest_add）、或评测轮（evolve）'])
+  assert.deepEqual(out, ['五环健康：考虑下一轮进化——记忆沉淀（memory_forge_signals/memory_forge_extract 找候选，地图、状态优先）、新猜想（selftest_add）、或评测轮（evolve）'])
 })
 
 test('buildSuggestions：不可读器官置顶且按 selftest/evolve/checkpoints 顺序列出', () => {
@@ -567,7 +567,7 @@ test('buildSuggestions·布线/存档边界：闭环 >7 天才提示布线；>3 
     '【布线】自指闭环 8 天未合上（阈值 7 天）。二选一：**(a) 推进闭环**（开猜想 → 补证据 → rewrite_verdict confirm）⇒ 转绿；**(b) 显式声明本季收敛**（写 `.dsh/evolution-core/evolution-convergence.json`，格式见 README）⇒ 本环转 yellow「已声明收敛」且不再列断点。⚠ 声明是**显式动作**，机制不会自动假设收敛',
     '【存档】4 天未存档（最近 20260901-010101-aaaaaa）：checkpoint_create 存档点（保活+试错回滚）',
   ])
-  assert.deepEqual(run(7, 3), ['五环健康：考虑下一轮进化——技能炼化（skill_signals/skill_extract 找候选）、新猜想（selftest_add）、或评测轮（evolve）'])
+  assert.deepEqual(run(7, 3), ['五环健康：考虑下一轮进化——记忆沉淀（memory_forge_signals/memory_forge_extract 找候选，地图、状态优先）、新猜想（selftest_add）、或评测轮（evolve）'])
   // 背离档：文件在动 ⇒ 建议里必须**显式点出**代理量背离（否则文案又把「改技能」当成解药）
   const drifted = run(27, 0, 0)
   assert.match(drifted[0], /代理量背离/)

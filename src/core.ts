@@ -647,7 +647,7 @@ export function buildSuggestions(input: SuggestionInput): string[] {
   }
 
   if (out.length === 0) {
-    out.push('五环健康：考虑下一轮进化——技能炼化（skill_signals/skill_extract 找候选）、新猜想（selftest_add）、或评测轮（evolve）')
+    out.push('五环健康：考虑下一轮进化——记忆沉淀（memory_forge_signals/memory_forge_extract 找候选，地图、状态优先）、新猜想（selftest_add）、或评测轮（evolve）')
   }
   return out
 }
